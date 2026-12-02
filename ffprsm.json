@@ -1,0 +1,11 @@
+{
+    "name": "FFPR Save Manager",
+    "url": "https://github.com/yurigm1/ffprsm-releases",
+    "tag": "latest",
+    "assets": [
+        {
+            "name": "ffprsm.nro",
+            "path": "/switch/ffsm/ffprsm.nro"
+        }
+    ]
+}
