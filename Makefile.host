@@ -1,0 +1,64 @@
+# Host build: tests and CLI tools, natively with g++ and ASan/UBSan (no Docker needed). Usage:
+#   make -f Makefile.host test      build everything, run every test on the fixtures (slow with ASan: minutes)
+#   make -f Makefile.host all       build only;   make -f Makefile.host clean
+# Sources: framework/core (shared engine) + game/src (the game). Tests: tests/test_framework.cpp (shared) and every
+# game/tests/test_*.cpp (one binary each, found automatically). Fixtures: the first tests/fixtures/saves/*.zip.
+CXX      ?= g++
+# Optional game/lite.mk (not synced): sets LITE=1 (+ LITE_DEFS, LITE_NOTICE) when private inputs are missing (public source):
+# then only the framework tests are built and run, without fixtures.
+-include game/lite.mk
+GEN      := build-host/gen
+CXXFLAGS ?= -std=c++17 -Wall -Wextra -O1 -g -fsanitize=address,undefined
+INCS     := -Iframework/core/include -Igame/include -Igame/generated -I$(GEN) -Itests $(LITE_DEFS)  # separate: CXXFLAGS=... on the command line keeps them
+CORE     := $(wildcard framework/core/src/*.cpp) $(wildcard game/src/*.cpp)
+HDRS     := $(wildcard framework/core/include/ffsm/*.h) $(wildcard game/include/game/*.h) $(wildcard game/generated/*) $(GEN)/ffsm_project_conf.h
+FIX      := build-host/fixtures
+GTESTS   := $(patsubst game/tests/%.cpp,build-host/%,$(wildcard game/tests/test_*.cpp))
+HOOKS    := game/tests/game_test_hooks.cpp
+
+ifeq ($(LITE),1)
+all: build-host/ffsm_cli build-host/test_framework
+else
+all: build-host/ffsm_cli build-host/test_framework $(GTESTS)
+endif
+
+$(GEN)/ffsm_project_conf.h: project.conf tools/project-conf-header.sh
+	@tools/project-conf-header.sh project.conf $@
+
+build-host/ffsm_cli: cli/ffsm_cli.cpp $(CORE) $(HDRS)
+	@mkdir -p build-host && $(CXX) $(CXXFLAGS) $(INCS) cli/ffsm_cli.cpp $(CORE) -o $@
+
+build-host/test_framework: tests/test_framework.cpp $(HOOKS) $(CORE) $(HDRS) tests/test_util.h tests/game_test_hooks.h
+	@mkdir -p build-host && $(CXX) $(CXXFLAGS) $(INCS) tests/test_framework.cpp $(HOOKS) $(CORE) -o $@
+
+build-host/test_%: game/tests/test_%.cpp $(CORE) $(HDRS) tests/test_util.h
+	@mkdir -p build-host && $(CXX) $(CXXFLAGS) $(INCS) $< $(CORE) -o $@
+
+# The fixture zip (tools/fixture-zip.sh: the project's own JKSV export, else the demo's) is extracted fresh every run. Its name
+# may contain spaces (JKSV names them "<user> - <date> <game>.zip"), so it is looked up in the recipe.
+$(FIX)/.done: FORCE
+	@Z="$$(tools/fixture-zip.sh)" && rm -rf $(FIX) && mkdir -p $(FIX) && unzip -q -o "$$Z" -d $(FIX) && touch $@
+
+# KIND="hub" (project.conf): no game, no save fixtures: only the project's own tests run (the framework tests run in the template).
+HUB := $(shell grep -c '^KIND="hub"' project.conf)
+ifeq ($(LITE),1)
+test: all
+	./build-host/test_framework
+	@echo "$(LITE_NOTICE)"
+else ifeq ($(HUB),1)
+all: $(GTESTS)
+test: $(GTESTS)
+	@mkdir -p build-host/hub-fixture
+	@for t in $(GTESTS); do echo "== $$t"; $$t build-host/hub-fixture || exit 1; done
+else
+test: all $(FIX)/.done
+	./build-host/test_framework $(FIX)
+	@for t in $(GTESTS); do echo "== $$t"; $$t $(FIX) || exit 1; done
+	./build-host/ffsm_cli verify $(FIX)/*
+endif
+
+clean:
+	rm -rf build-host
+
+FORCE:
+.PHONY: all test clean FORCE

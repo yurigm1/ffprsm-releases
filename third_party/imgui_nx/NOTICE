@@ -1,0 +1,11 @@
+imgui_deko3d.cpp/.h, imgui_nx.cpp/.h, imgui_vsh.glsl, imgui_fsh.glsl
+
+Source: https://github.com/mtheall/ftpd, directory source/switch/, commit 8cd5e109fedcdc087744338ce73aea5266650a0b
+(2026-10-25). The ftpd project as a whole is GPL-3.0, but these files carry the MIT license header kept at the top of
+each file (full text in LICENSE).
+
+Local changes (ffxsm):
+- imgui_deko3d.cpp: ftpd's fs::File replaced by stdio (fopen/fread) for loading the shaders from romfs.
+- imgui_nx.cpp/.h: trimmed to applet focus handling, ImGui io flags, the display size and the time step. Removed: touch
+  to mouse, mouse, USB keyboard, right stick as mouse, ZR/ZL as mouse clicks, the swkbd text bridge, the font loading
+  and the 1080p docked resolution (the app always renders 1280x720). The application reads the gamepad itself.
