@@ -3,6 +3,7 @@
   "diag_include_album": false,
   "diag_include_album_count": 6,
   "diag_include_cur_saves": false,
+  "diag_contact_email": "",
   "github_repo": "yurigm1/ffpr_switch_save_manager",
   "github_token": "github_pat_PASTE_YOUR_FINE_GRAINED_TOKEN_HERE",
   "branch": "inbox",

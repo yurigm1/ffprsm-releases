@@ -150,3 +150,33 @@ std::string diag_saves_info(const std::vector<DiagTitleSaves>& per_title) {
 }
 
 }  // namespace ffsm
+
+namespace ffsm {
+
+std::string format_title_status(const std::vector<TitleStatus>& titles) {
+    std::string o = "=== Supported Titles Status ===\n";
+    for (const auto& t : titles) {
+        o += "[" + t.name + " - " + t.id + "]\n";
+        if (!t.install_known) {
+            o += "  Base installed: unknown\n";
+        } else if (!t.install.base) {
+            o += "  Base installed: NO\n";
+        } else {
+            o += "  Base installed: YES (Storage: " + (t.install.storage.empty() ? std::string("unknown") : t.install.storage) +
+                 ", Version: " + std::to_string(t.install.base_version) + ")\n";
+            char upd[24];
+            std::snprintf(upd, sizeof(upd), "%016llX", static_cast<unsigned long long>(std::strtoull(t.id.c_str(), nullptr, 16) | 0x800ull));
+            o += std::string("  Update Title ID: ") + upd + "\n";
+            o += t.install.update ? "  Update installed: YES (Version: " + std::to_string(t.install.update_version) + ")\n"
+                                  : std::string("  Update installed: NO\n");
+            o += "  DLCs installed: " + (t.install.dlc > 0 ? std::to_string(t.install.dlc) : std::string("None")) + "\n";
+        }
+        if (t.save_state < 0) o += "  Save data present: unknown\n";
+        else if (t.save_state == 0) o += "  Save data present: NO\n";
+        else o += "  Save data present: YES (" + std::to_string(t.save_files) + " files, " + std::to_string((t.save_bytes + 1023) / 1024) + " KB)\n";
+        o += "\n";
+    }
+    return o;
+}
+
+}  // namespace ffsm

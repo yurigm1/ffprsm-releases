@@ -58,6 +58,11 @@ void http_shutdown();  // curl_global_cleanup if http_request ever ran; call onc
 
 void now_parts(int& y, int& mo, int& d, int& h, int& mi, int& s);        // console LOCAL clock (used for file names)
 bool now_utc_parts(int& y, int& mo, int& d, int& h, int& mi, int& s);    // true UTC, independent of the console time zone; false if unavailable
+// Installed-game status of one title for the Diagnostics info.txt. Switch: libnx ns (content meta status: base, update, DLC, storage);
+// PC preview: a mock from folder presence (the test saves folder of the title = installed; FFSM_PC_UPDATES = comma list of title ids that
+// have an update). Returns false when the console could not be asked: the caller prints "unknown", it is never an error.
+bool query_title_install(const std::string& title_id, TitleInstall& out);
+
 const char* app_version();
 bool is_dev_build();             // app_version() is not a clean x.y.z (ffsm::is_dev_version in project.h): test tools show only then
 const char* game_id();           // title id of the game, e.g. "0100B3600AE9A000" (backup folder name, like JKSV)

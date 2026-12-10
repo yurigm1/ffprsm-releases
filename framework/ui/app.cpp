@@ -92,6 +92,21 @@ void App::ask_number(NumberRequest rq) {
     dialogs_.push_back(std::move(d));
 }
 
+void App::ask_text(TextRequest rq) {
+    if (native_text) {  // Switch: the system keyboard, run between two frames (it is a blocking library applet)
+        defer([this, rq]() {
+            std::string v = rq.initial;
+            if (native_text(rq, v) && rq.done) rq.done(v);
+        });
+        return;
+    }
+    Dialog d;
+    d.id = next_dialog_++;
+    d.text_entry = true;
+    d.trq = std::move(rq);
+    dialogs_.push_back(std::move(d));
+}
+
 void App::close_dialog(std::function<void()> then) {
     ImGui::CloseCurrentPopup();
     defer([this, then]() {
@@ -307,7 +322,7 @@ void App::draw_chrome(Screen* t, bool root) {
     std::vector<Hint> hints;
     if (dialog_open()) {
         const Dialog& d = dialogs_.front();
-        if (d.number) hints = {{BTN_A, "OK"}, {BTN_B, "Cancel"}};
+        if (d.number || d.text_entry) hints = {{BTN_A, "OK"}, {BTN_B, "Cancel"}};
         else if (!d.busy) {
             hints.push_back({BTN_A, "OK"});
             if (d.cancelable) hints.push_back({BTN_B, "Cancel"});
@@ -385,6 +400,31 @@ void App::draw_dialog() {
             close_dialog([rq, digits]() {
                 if (!digits.empty() && rq.done) rq.done(std::stoll(digits));
             });
+        } else if (b) {
+            close_dialog({});
+        }
+        ImGui::EndPopup();
+        return;
+    }
+    if (d.text_entry) {  // PC only (the Switch uses swkbd): type, Backspace deletes, A (Enter) = OK
+        if (!d.entered_init) { d.entered = d.trq.initial; d.entered_init = true; }
+        ui::text(d.trq.title, ui::col::kText, ui::kFontTitle);
+        ui::text(d.trq.hint + "  (type, Backspace deletes)", ui::col::kTextDim, ui::kFontSmall);
+        for (char c : typed_)
+            if (c >= 0x20 && c < 0x7F && static_cast<int>(d.entered.size()) < d.trq.max_len) d.entered += c;
+        for (int i = 0; i < backspaces_ && !d.entered.empty(); ++i) d.entered.pop_back();
+        ui::spacer(10);
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        const float w = ImGui::GetContentRegionAvail().x;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRect(p, ImVec2(p.x + w, p.y + 50), ui::col::kFocus2, 4.0f, 2.0f);
+        ui::text_clipped(dl, ImVec2(p.x + 14, p.y + 13), p.x + w - 14, d.entered.empty() ? std::string("(empty)") : d.entered,
+                         d.entered.empty() ? ui::col::kDisabled : ui::col::kText, ui::kFontTitle);
+        ImGui::Dummy(ImVec2(w, 50));
+        if (a) {
+            TextRequest rq = d.trq;
+            const std::string v = d.entered;
+            close_dialog([rq, v]() { if (rq.done) rq.done(v); });
         } else if (b) {
             close_dialog({});
         }

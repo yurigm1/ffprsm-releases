@@ -9,6 +9,9 @@
 //   diag_save_titles  multi-title projects only (project.conf TITLES): which games' saves "Include my current saves" sends. "all" (default,
 //                     also when the key is absent) or a JSON list of games, each a short name, a full name or a title id, e.g. ["FF I","FF VI"];
 //                     [] sends no saves. An entry that matches no game is reported as a warning.
+//   diag_contact_email  optional e-mail for follow-up on a report (default empty): written into info.txt and sent as X-Report-Email
+//   diag_relay_url, diag_relay_signature  override project.conf DIAG_RELAY_URL / DIAG_RELAY_SIGNATURE (https:// only, http:// for loopback tests)
+//   Send diagnostics goes to the relay unless BOTH github_repo and github_token are set (then the developer GitHub flow runs).
 //   branch, inbox_dir, author_name, author_email, api_base         -> upload details (optional)
 #pragma once
 #include <string>
@@ -29,6 +32,9 @@ struct Config {
     bool diag_include_cur_saves = false;
     bool diag_save_titles_all = true;            // "all" or absent
     std::vector<std::string> diag_save_titles;   // used when diag_save_titles_all is false (may be empty = none)
+    std::string diag_contact_email;  // valid e-mail or empty (an invalid value is dropped with a warning)
+    std::string diag_relay_url;        // empty = project default
+    std::string diag_relay_signature;  // empty = project default
     std::string github_repo;
     std::string github_token;
     std::string branch = "inbox";  // never "main": uploads must not touch the code branch
@@ -38,7 +44,12 @@ struct Config {
     std::string api_base = "https://api.github.com";  // overridable for tests
     std::vector<std::string> warnings;                 // e.g. unknown save_mode value (falls back to safe)
 
-    // The Diagnostics upload needs a repo ("owner/name") and a token; save_mode plays no part.
+    // true = the developer flow (commit to the inbox branch): github_repo AND github_token are both given. Otherwise the relay is used.
+    bool use_github() const { return !github_repo.empty() && !github_token.empty(); }
+    std::string relay_url() const;        // diag_relay_url or the project default
+    std::string relay_signature() const;  // diag_relay_signature or the project default
+
+    // The GitHub upload needs a repo ("owner/name") and a token; save_mode plays no part.
     bool upload_ready() const;
     std::string upload_missing() const;  // "github_repo, github_token" etc.; empty when ready
 };

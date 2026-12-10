@@ -32,12 +32,31 @@ struct AltName {
 #undef FFPR_ALTS_END
 
 #define FFPR_KEYS_BEGIN(g) const KeyItemType kKeys##g[] = {
-#define FFPR_KEY(id, name, desc) {id, name, desc},
+#define FFPR_KEY(id, name) {id, name},
 #define FFPR_KEYS_END(g) };
 #include "../generated/ffpr_key_items.inc"
 #undef FFPR_KEYS_BEGIN
 #undef FFPR_KEY
 #undef FFPR_KEYS_END
+
+// LITE BUILD: the key item descriptions are the publisher's text, not part of the public source. The private table is optional; without
+// it the build is a lite build and the confirmations show the name and the warning only.
+struct KeyDesc {
+    uint32_t id;
+    const char* description;
+};
+#if __has_include("../generated/ffpr_key_item_descriptions.inc")
+#define FFPR_KEY_DESCS_BEGIN(g) const KeyDesc kKeyDescs##g[] = {
+#define FFPR_KEY_DESC(id, desc) {id, desc},
+#define FFPR_KEY_DESCS_END(g) };
+#include "../generated/ffpr_key_item_descriptions.inc"
+#undef FFPR_KEY_DESCS_BEGIN
+#undef FFPR_KEY_DESC
+#undef FFPR_KEY_DESCS_END
+#define KD(g) {kKeyDescs##g, sizeof(kKeyDescs##g) / sizeof(kKeyDescs##g[0])}
+#else
+#define KD(g) {nullptr, 0}
+#endif
 
 struct KeyTable {
     const KeyItemType* items;
@@ -46,6 +65,13 @@ struct KeyTable {
 #define KT(g) {kKeys##g, sizeof(kKeys##g) / sizeof(kKeys##g[0])}
 const KeyTable kKeyTables[6] = {KT(1), KT(2), KT(3), KT(4), KT(5), KT(6)};
 #undef KT
+
+struct KeyDescTable {
+    const KeyDesc* rows;
+    size_t count;
+};
+const KeyDescTable kKeyDescTables[6] = {KD(1), KD(2), KD(3), KD(4), KD(5), KD(6)};
+#undef KD
 
 struct GameTables {
     const ItemType* items;
@@ -280,7 +306,7 @@ bool sort_list_empty(const ffsm::game::Doc& d) {
 }
 
 bool set_item_stack(ffsm::game::Doc& d, int game, size_t index, int64_t count) {
-    if (count < 1 || count > kItemStackMax) return false;
+    if (count < 1 || count > item_stack_max(game)) return false;
     std::vector<ItemEntry> items;
     if (!list_items(d, game, items) || index >= items.size()) return false;
     const ItemEntry& e = items[index];
@@ -331,7 +357,7 @@ bool set_item_type(ffsm::game::Doc& d, int game, size_t index, int64_t new_id) {
 }
 
 bool add_item(ffsm::game::Doc& d, int game, int64_t id, int64_t count) {
-    if (count < 1 || count > kItemStackMax) return false;
+    if (count < 1 || count > item_stack_max(game)) return false;
     if (!item_offerable(game, id)) return false;   // unknown, marker or unverified id: never written (a wrong id bricks the slot)
     std::vector<ItemEntry> items;
     if (!list_items(d, game, items)) return false;
@@ -518,6 +544,14 @@ std::string key_item_name(int game, int64_t id) {
     return k ? std::string(k->name) : "Item " + std::to_string(id);
 }
 
+const char* key_item_description(int game, int64_t id) {
+    if (game < 0 || game >= 6) return "";
+    const KeyDescTable& t = kKeyDescTables[game];
+    for (size_t i = 0; i < t.count; ++i)
+        if (static_cast<int64_t>(t.rows[i].id) == id && t.rows[i].description) return t.rows[i].description;
+    return "";
+}
+
 std::string add_key_item_problem(const ffsm::game::Doc& d, int game, int64_t id) {
     if (!tables(game)) return "Unknown game.";
     if (!is_key_item(game, id)) return "Item " + std::to_string(id) + " is not a key item of this game.";
@@ -537,9 +571,9 @@ const char* key_item_warning() {
 }
 
 std::string add_key_item_confirm_text(int game, int64_t id) {
-    const KeyItemType* k = find_key_item_type(game, id);
     std::string t = "Add the key item " + key_item_name(game, id) + " to this save?\n";
-    if (k && k->description[0]) t += "\n" + std::string(k->description) + "\n";
+    const char* desc = key_item_description(game, id);
+    if (desc && desc[0]) t += "\n" + std::string(desc) + "\n";
     t += "\n" + std::string(key_item_warning()) + "\n\nNothing is written until you use the write row of the slot.";
     return t;
 }

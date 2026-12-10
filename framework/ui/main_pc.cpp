@@ -65,7 +65,7 @@ void on_key(GLFWwindow*, int key, int, int action, int) {
 }
 
 void on_char(GLFWwindow*, unsigned int c) {
-    if (c >= '0' && c <= '9') g_typed += static_cast<char>(c);
+    if (c >= 0x20 && c < 0x7F) g_typed += static_cast<char>(c);  // printable ASCII; the number dialog keeps only the digits
 }
 
 // ---- scripted input ----

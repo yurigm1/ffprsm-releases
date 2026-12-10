@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "game/ffpr_format.h"
 
+#include "ffsm/project.h"
+
 #include <cstdio>
 #include <cstdlib>
 
@@ -145,8 +147,34 @@ bool get_gil(const ffsm::game::Doc& d, int64_t& gil) {
     return true;
 }
 
-bool set_gil(ffsm::game::Doc& d, int64_t gil) {
-    if (gil < 0 || gil > kGilMax) return false;
+namespace {
+#define FFPR_LIMITS(g, gil, item, lv, exp) {gil, item, lv, exp},
+const Limits kLimits[6] = {
+#include "../generated/ffpr_limits.inc"
+};
+#undef FFPR_LIMITS
+}  // namespace
+
+const Limits& limits_for_game(int game) {
+    if (game >= 0 && game < 6) return kLimits[game];
+    static const Limits strictest = [] {
+        Limits m = kLimits[0];
+        for (const Limits& l : kLimits) {
+            if (l.gil < m.gil) m.gil = l.gil;
+            if (l.item_stack < m.item_stack) m.item_stack = l.item_stack;
+            if (l.level < m.level) m.level = l.level;
+            if (l.exp < m.exp) m.exp = l.exp;
+        }
+        return m;
+    }();
+    return strictest;
+}
+int64_t gil_max_active() { return gil_max(ffsm::project::active_title_index()); }
+
+bool set_gil(ffsm::game::Doc& d, int64_t gil) { return set_gil(d, gil, ffsm::project::active_title_index()); }
+
+bool set_gil(ffsm::game::Doc& d, int64_t gil, int game) {
+    if (gil < 0 || gil > gil_max(game)) return false;
     JVal ud;
     if (!nested(d.root, "userData", ud)) return false;
     JVal* g = ud.get("owendGil");

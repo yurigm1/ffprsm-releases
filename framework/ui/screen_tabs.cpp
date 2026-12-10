@@ -11,6 +11,8 @@
 #include <functional>
 
 #include "diag_upload.hpp"
+#include "ffsm/github.h"
+#include "ffsm/relay.h"
 #include "ffsm/platform.h"
 #include "logic/ui_logic.hpp"
 #include "model.hpp"
@@ -146,7 +148,7 @@ class NoticeTab : public Screen {
         ui::text(std::string("Close it, then hold R while launching ") + project::kGameName +
                  " from the game icon, and open the homebrew menu from there (title override).");
         ui::spacer(6);
-        ui::text("Diagnostics (when configured) and About still work.", ui::col::kTextDim, ui::kFontSmall);
+        ui::text("Diagnostics and About still work.", ui::col::kTextDim, ui::kFontSmall);
     }
 };
 
@@ -160,6 +162,14 @@ class AboutTab : public Screen {
         ui::text(project::kIsHub ? std::string(project::kAppName) : std::string(project::kAppName) + " (" + project::kGameName + ")", ui::col::kText, 22);
         ui::text(std::string("Version ") + platform::app_version() + "  (Dear ImGui UI " + ImGui::GetVersion() + ")", ui::col::kTextDim,
                  ui::kFontSmall);
+        ui::header("GitHub");
+        if (project::kReleasesRepo[0])
+            ui::text("Releases: https://github.com/" + std::string(project::kReleasesRepo), ui::col::kText, ui::kFontSmall);
+        if (project::kIsHub) {
+            ui::text("All FFSM apps are listed in the Apps tab; each app uses its public releases repo for downloads.", ui::col::kTextDim, ui::kFontSmall);
+        } else {
+            ui::text("FFSM Hub: https://github.com/" + std::string(project::kHubRepo), ui::col::kText, ui::kFontSmall);
+        }
         if (project::kIsHub) {
             ui::text("Unofficial fan project. Not affiliated with or endorsed by Square Enix or Nintendo.", ui::col::kTextDim, ui::kFontSmall);
             ui::text("Data folder: " + project::sd_app_dir(), ui::col::kTextDim, ui::kFontSmall);
@@ -181,8 +191,7 @@ class AboutTab : public Screen {
                  "written first.", ui::col::kTextDim, ui::kFontSmall);
         ui::text("- append: adds the edit as " + game::append_policy_text() + " inside the game; the original stays. The game "
                  "must be closed. A backup .zip of all saves is written first.", ui::col::kTextDim, ui::kFontSmall);
-        ui::text("Change it on the Saves tab (Save mode), or in " + project::sd_app_dir() + "config.json:  { \"save_mode\": \"safe\" }. "
-                 "Diagnostics only needs github_repo and github_token there; see config.example.json.", ui::col::kTextDim, ui::kFontSmall);
+        ui::text("Change it on the Saves tab (Save mode), or in " + project::sd_app_dir() + "config.json:  { \"save_mode\": \"safe\" }.", ui::col::kTextDim, ui::kFontSmall);
         if (lc.state == ConfigState::Missing) {
             ui::spacer(6);
             if (ui::row("create", "Create config.json (safe)", "at " + project::sd_app_dir())) {
@@ -606,6 +615,8 @@ struct DiagShared {
     std::mutex mu;
     std::string status = "Checking credentials...";
     bool busy = true;
+    bool report = false;         // a Send/Save action finished: show this once as a dialog
+    std::string report_text;
 };
 
 class DiagTab : public Screen {
@@ -615,6 +626,9 @@ class DiagTab : public Screen {
         album_ = c.diag_include_album;
         album_count_ = c.diag_include_album_count;
         saves_ = c.diag_include_cur_saves;
+        email_ = c.diag_contact_email;
+        github_ = c.use_github();
+        target_ = diag_target_line();
         summary_ = diag_upload_status();
         auto st = st_;
         spawn_worker([st]() {  // read-only credentials check; st outlives the tab if needed
@@ -627,9 +641,29 @@ class DiagTab : public Screen {
     }
     std::string title() const override { return "Diagnostics"; }
     void draw(App& app) override {
+        {
+            std::string popup;
+            {
+                std::lock_guard<std::mutex> lock(st_->mu);
+                if (st_->report) {
+                    popup = st_->report_text;
+                    st_->report = false;
+                }
+            }
+            if (!popup.empty()) app.message(popup);   // completion confirmation: sent / saved / failed
+        }
         ui::header("Diagnostics");
-        ui::text("Sends crash reports and the app log to the GitHub repo set in " + project::sd_app_dir() + "config.json.", ui::col::kTextDim, ui::kFontSmall);
+        ui::text("Target: " + target_, ui::col::kText, ui::kFontSmall);
         ui::text(summary_, ui::col::kTextDim, ui::kFontSmall);
+        if (github_) {
+            ui::text("Developer flow: \"Send\" commits the zip to the inbox branch of the repo set in " + project::sd_app_dir() + "config.json.", ui::col::kTextDim, ui::kFontSmall);
+        } else {
+            ui::text("\"Send\" uploads ONE zip to the maintainer's relay service (private storage, only the developer reads it). It holds: app and firmware "
+                     "version, Atmosphere crash/fatal reports of the last 24 hours, the app log and which supported games are installed. "
+                     "Screenshots, saves and your e-mail only when you switch them on or enter them below.", ui::col::kTextDim, ui::kFontSmall);
+            ui::text("No network, or the upload fails: the zip is saved to " + std::string(platform::output_dir_label()) + "diagnostics/ and you can attach it to a GitHub issue. (check About for more details)",
+                     ui::col::kTextDim, ui::kFontSmall);
+        }
         if (ui::toggle_row("album", "Include album screenshots", album_)) { album_ = !album_; persist("diag_include_album", album_ ? "true" : "false"); }
         if (ui::row("count", "Number of screenshots", std::to_string(album_count_))) {
             App::NumberRequest rq;
@@ -644,7 +678,36 @@ class DiagTab : public Screen {
             app.ask_number(std::move(rq));
         }
         if (ui::toggle_row("saves", "Include my current saves", saves_)) { saves_ = !saves_; persist("diag_include_cur_saves", saves_ ? "true" : "false"); }
-        if (ui::row("send", "Send diagnostics to GitHub", "")) send();
+        if (ui::row("email", "Email for follow-up (optional)", email_.empty() ? std::string("not set") : email_)) {
+            App::TextRequest rq;
+            rq.title = "Email for follow-up (optional)";
+            rq.hint = "Leave empty to remove it";
+            rq.initial = email_;
+            rq.max_len = 120;
+            rq.done = [this](const std::string& v) {
+                const std::string e = strip_header_text(v, 200);
+                if (!e.empty() && !valid_contact_email(e)) {
+                    std::lock_guard<std::mutex> lock(st_->mu);
+                    st_->status = "That does not look like an email address (one @, no spaces): not saved.";
+                    return;
+                }
+                email_ = e;
+                persist("diag_contact_email", "\"" + json_escape(email_) + "\"");
+            };
+            app.ask_text(std::move(rq));
+        }
+        ui::text("(Optional. Only used if the developer needs to follow up on this report)", ui::col::kTextDim, ui::kFontSmall);
+        std::string status;
+        bool busy = false;
+        {
+            std::lock_guard<std::mutex> lock(st_->mu);
+            status = st_->status;
+            busy = st_->busy;
+        }
+        if (busy) ui::text(status, ui::col::kWarning);
+        else if (!status.empty()) ui::text(status, ui::col::kTextDim, ui::kFontSmall);
+        if (ui::row("send", github_ ? "Send diagnostics to GitHub" : "Send diagnostics (online)", "")) send(false);
+        if (ui::row("sd", "Save diagnostics to SD", "offline: " + std::string(platform::output_dir_label()) + "diagnostics/")) send(true);
         if (ui::row("clear", "Clear crash reports", "empties the Atmosphere report folders")) {
             app.confirm("Delete ALL crash and fatal report files in sdmc:/atmosphere/crash_reports, fatal_reports and fatal_errors?\n\n"
                         "They belong to every program on the console, not only this app. Send the diagnostics first if you still need them.",
@@ -655,12 +718,6 @@ class DiagTab : public Screen {
                             app.message(ok ? "Done: " + r + "." : "Problem: " + r + ".");
                         });
         }
-        std::string status;
-        {
-            std::lock_guard<std::mutex> lock(st_->mu);
-            status = st_->status;
-        }
-        ui::text(status, ui::col::kTextDim, ui::kFontSmall);
     }
 
   private:
@@ -671,12 +728,12 @@ class DiagTab : public Screen {
             st_->status = std::string("Could not update config.json: ") + err;
         }
     }
-    void send() {
+    void send(bool to_sd) {
         {
             std::lock_guard<std::mutex> lock(st_->mu);
             if (st_->busy) return;
             st_->busy = true;
-            st_->status = "Uploading...";
+            st_->status = to_sd ? "Saving to the SD card..." : "Uploading...";
         }
         DiagOptions opt;
         opt.album = album_;
@@ -691,19 +748,42 @@ class DiagTab : public Screen {
                 if (!users.empty()) collect_diag_title_saves(users[static_cast<size_t>(Model::get().current_user())], Model::get().config().cfg, opt);
             }
         }
+        {  // installed-game status for info.txt: asks ns, and (multi-title) opens each title's save, so it runs on this thread
+            const auto& users = Model::get().users();
+            SaveHint hint;
+            if (!project::multi_title()) {  // the save is already loaded in the model: never mount it a second time
+                hint.known = true;
+                hint.files = Model::get().entries().size();
+                for (const auto& e : Model::get().entries()) hint.bytes += e.data.size();
+            }
+            const platform::User* u = project::multi_title() && !users.empty() ? &users[static_cast<size_t>(Model::get().current_user())] : nullptr;
+            opt.game_status = collect_game_status(u, hint);
+        }
         auto st = st_;
-        spawn_worker([st, opt]() {
+        spawn_worker([st, opt, to_sd]() {
             std::string result;
-            const bool ok = run_diag_upload(result, opt);
+            bool saved = false;
+            const bool ok = to_sd ? save_diag_to_sd(result, opt) : run_diag_upload(result, opt, &saved);
+            std::string msg;
+            if (to_sd)
+                msg = ok ? "Diagnostics saved to the SD card.\n\n" + result
+                         : "Could not save the diagnostics.\n\n" + result;
+            else if (ok)
+                msg = "Diagnostics sent successfully.\n\n" + result;
+            else
+                msg = "Diagnostics not sent.\n\n" + result;
             std::lock_guard<std::mutex> lock(st->mu);
             st->busy = false;
-            st->status = (ok ? "Done: " : "Failed: ") + result;
+            st->status = result;
+            st->report_text = msg;
+            st->report = true;
         });
     }
     std::shared_ptr<DiagShared> st_;
     bool album_ = false, saves_ = false;
     int album_count_ = 6;
-    std::string summary_;
+    std::string summary_, target_, email_;
+    bool github_ = false;
 };
 
 }  // namespace
@@ -812,7 +892,8 @@ std::vector<TabDef> root_tabs() {
         for (auto& r : reg) t.push_back(r.tab);
     }
     bool sep = true;
-    if (Model::get().config().cfg.upload_ready()) { t.push_back({"Diagnostics", make_diag_tab, sep}); sep = false; }
+    t.push_back({"Diagnostics", make_diag_tab, sep});  // always: the public relay needs no configuration
+    sep = false;
     t.push_back({"About", make_about_tab, sep});
     TabDef quit{"Quit", [] { return std::unique_ptr<Screen>(new QuitTab()); }};
     quit.bottom = true;

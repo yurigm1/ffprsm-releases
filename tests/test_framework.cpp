@@ -26,6 +26,7 @@
 #include "ffsm/manage.h"
 #include "ffsm/modded.h"
 #include "ffsm/project.h"
+#include "ffsm/relay.h"
 #include "ffsm/zip.h"
 #include "ffsm/zip_read.h"
 #include "game_test_hooks.h"
@@ -869,6 +870,86 @@ static void test_titles() {
     CHECK(project::multi_title() == (n > 1));
 }
 
+// Public Diagnostics: contact e-mail, relay URL/headers/reply mapping (fake HTTP: the live relay is never called), size limit,
+// optional parts dropped, new config keys, game status text.
+static void test_relay() {
+    // e-mail validation
+    CHECK(valid_contact_email("user@users.noreply.github.com") && valid_contact_email("a@b"));
+    CHECK(!valid_contact_email("") && !valid_contact_email("@") && !valid_contact_email("a@") && !valid_contact_email("@b"));
+    CHECK(!valid_contact_email("a@b@c") && !valid_contact_email("no-at-sign") && !valid_contact_email("a b@c.d"));
+    CHECK(!valid_contact_email("a@b.d\r\nBcc: x@y.z") && !valid_contact_email("a@b.d\n") && !valid_contact_email("a\t@b.d"));
+    CHECK(!valid_contact_email("a\"@b.d") && !valid_contact_email("a\\@b.d") && !valid_contact_email("\xC3\xA4@b.d"));
+    CHECK(valid_contact_email(std::string(100, 'a') + "@" + std::string(19, 'b')) && !valid_contact_email(std::string(100, 'a') + "@" + std::string(20, 'b')));
+    CHECK(strip_header_text(" a\r\nX-Evil: 1\t ") == "aX-Evil: 1" && strip_header_text(std::string(500, 'x'), 10).size() == 10);
+    // URL policy
+    CHECK(relay_url_ok("https://ffsm-diag-relay.yurigm1.workers.dev/") && relay_url_ok("http://127.0.0.1:8097/") && relay_url_ok("http://localhost/x"));
+    CHECK(!relay_url_ok("http://example.com/") && !relay_url_ok("ftp://x") && !relay_url_ok("") && !relay_url_ok("https://") && !relay_url_ok("http://127.0.0.1.evil.com/"));
+    // headers and body
+    const std::vector<uint8_t> zip = {'P', 'K', 3, 4, 'x'};
+    auto hdr = [](const HttpRequest& r, const std::string& k) { for (auto& h : r.headers) if (h.first == k) return h.second; return std::string("<none>"); };
+    HttpRequest rq = build_relay_request("https://r/", "sig", "demosm", "1.0.0", "me@users.noreply.github.com", zip);
+    CHECK(rq.method == "POST" && rq.url == "https://r/" && rq.body == std::string("PK\x03\x04x"));
+    CHECK(hdr(rq, "Content-Type") == "application/zip" && hdr(rq, "X-App-ID") == "demosm" && hdr(rq, "X-App-Version") == "1.0.0");
+    CHECK(hdr(rq, "X-App-Signature") == "sig" && hdr(rq, "X-Report-Email") == "me@users.noreply.github.com");
+    rq = build_relay_request("https://r/", "sig", "demosm", "1.0.0", "", zip);
+    CHECK(hdr(rq, "X-Report-Email") == "<none>");  // no e-mail, no header
+    rq = build_relay_request("https://r/", "s\r\nX-A: b", "id\nX", "1\r.0", "bad\r\nBcc: a@b.c", zip);
+    CHECK(hdr(rq, "X-Report-Email") == "<none>" && hdr(rq, "X-App-Signature") == "sX-A: b" && hdr(rq, "X-App-ID") == "idX" && hdr(rq, "X-App-Version") == "1.0");
+    for (auto& h : rq.headers) CHECK(h.second.find('\r') == std::string::npos && h.second.find('\n') == std::string::npos);
+    // reply mapping
+    long status = 200; std::string body = "{\"ok\":true,\"file\":\"diag-demosm-1.0.0-2026.zip\"}", err; int calls = 0; HttpRequest seen;
+    HttpFn fake = [&](const HttpRequest& r) { ++calls; seen = r; HttpResponse x; x.status = status; x.body = body; x.error = err; return x; };
+    RelayReply r = relay_send(fake, "https://r/", "sig", "demosm", "1.0.0", "me@users.noreply.github.com", zip);
+    CHECK(r.ok && r.status == 200 && r.file == "diag-demosm-1.0.0-2026.zip" && r.message.find("diag-demosm-1.0.0-2026.zip") != std::string::npos && calls == 1);
+    CHECK(seen.method == "POST" && hdr(seen, "X-Report-Email") == "me@users.noreply.github.com");
+    status = 403; r = relay_send(fake, "https://r/", "sig", "a", "1", "", zip); CHECK(!r.ok && r.status == 403 && r.message.find("403") != std::string::npos);
+    status = 413; r = relay_send(fake, "https://r/", "sig", "a", "1", "", zip); CHECK(!r.ok && r.message.find("413") != std::string::npos);
+    status = 500; r = relay_send(fake, "https://r/", "sig", "a", "1", "", zip); CHECK(!r.ok && r.message.find("500") != std::string::npos);
+    status = 400; r = relay_send(fake, "https://r/", "sig", "a", "1", "", zip); CHECK(!r.ok && r.message.find("400") != std::string::npos);
+    status = 0; err = "could not resolve host"; r = relay_send(fake, "https://r/", "sig", "a", "1", "", zip); CHECK(!r.ok && r.message.find("could not resolve host") != std::string::npos);
+    calls = 0; r = relay_send(fake, "http://example.com/", "sig", "a", "1", "", zip); CHECK(!r.ok && calls == 0);  // never sent over plain http
+    // size limit: exactly 25 MB is too much, one byte less fits; an oversized zip is not even posted
+    CHECK(relay_fits(kRelayMaxBytes - 1) && !relay_fits(kRelayMaxBytes) && !relay_fits(kRelayMaxBytes + 1));
+    status = 200; calls = 0;
+    r = relay_send(fake, "https://r/", "sig", "a", "1", "", std::vector<uint8_t>(kRelayMaxBytes, 'P'));
+    CHECK(!r.ok && r.status == 413 && calls == 0);
+    // optional parts dropped first
+    std::vector<DiagFile> files = {{"info.txt", {1}}, {"crash_reports/a.log", {2}}, {"saves/slot01", {3}}, {"saves/0100/x", {4}}, {"album/1.jpg", {5}}, {"app.log", {6}}, {"saves_notes.txt", {7}}};
+    CHECK(drop_optional_files(files) == 3 && files.size() == 4 && files[0].zip_name == "info.txt" && files[3].zip_name == "saves_notes.txt");
+    CHECK(drop_optional_files(files) == 0);
+    CHECK(diag_sd_rel_path("diag-1.zip") == "diagnostics/diag-1.zip");
+    // config keys: parse, defaults, validation, round trip through set_key_in_json
+    Config c; std::string e2;
+    CHECK(parse_config("{}", c, e2) && c.diag_contact_email.empty() && c.diag_relay_url.empty() && c.diag_relay_signature.empty() && !c.use_github());
+    CHECK(c.relay_url() == project::kDiagRelayUrl && c.relay_signature() == project::kDiagRelaySignature);
+    CHECK(parse_config("{\"diag_contact_email\":\"me@users.noreply.github.com\",\"diag_relay_url\":\"http://127.0.0.1:9/\",\"diag_relay_signature\":\"s1\"}", c, e2));
+    CHECK(c.diag_contact_email == "me@users.noreply.github.com" && c.relay_url() == "http://127.0.0.1:9/" && c.relay_signature() == "s1" && c.warnings.empty());
+    CHECK(parse_config("{\"diag_contact_email\":\"not an email\"}", c, e2) && c.diag_contact_email.empty() && c.warnings.size() == 1);
+    CHECK(parse_config("{\"diag_relay_url\":\"http://evil.example/\"}", c, e2) && c.relay_url() == project::kDiagRelayUrl && c.warnings.size() == 1);
+    CHECK(parse_config("{\"github_repo\":\"a/b\"}", c, e2) && !c.use_github());   // repo alone: still the relay
+    CHECK(parse_config("{\"github_token\":\"t\"}", c, e2) && !c.use_github());
+    CHECK(parse_config("{\"github_repo\":\"a/b\",\"github_token\":\"t\"}", c, e2) && c.use_github());
+    {
+        std::string out;
+        CHECK(set_key_in_json("{\"save_mode\": \"safe\"}", "diag_contact_email", "\"me@users.noreply.github.com\"", out, e2) && parse_config(out, c, e2) && c.diag_contact_email == "me@users.noreply.github.com" && c.save_mode_set);
+        std::string cleared;
+        CHECK(set_key_in_json(out, "diag_contact_email", "\"\"", cleared, e2) && parse_config(cleared, c, e2) && c.diag_contact_email.empty());  // cleared
+    }
+    // game status text: installed, not installed, query failed (unknown), save unknown
+    TitleStatus a; a.name = "FF I"; a.id = "0100921016830000"; a.install_known = true;
+    a.install.base = true; a.install.storage = "SD Card"; a.install.base_version = 0; a.install.update = true; a.install.update_version = 65536;
+    a.save_state = 1; a.save_files = 12; a.save_bytes = 480 * 1024;
+    TitleStatus b; b.name = "FF II"; b.id = "01009B8016832000"; b.install_known = true; b.install.base = true; b.install.storage = "NAND/eMMC"; b.save_state = 0;
+    TitleStatus d; d.name = "FF III"; d.id = "0100C46016834000"; d.install_known = true; d.save_state = 0;
+    TitleStatus u; u.name = "FF IV"; u.id = "0100000000000001";   // everything unknown
+    const std::string st = format_title_status({a, b, d, u});
+    CHECK(st.find("=== Supported Titles Status ===\n[FF I - 0100921016830000]\n") == 0);
+    CHECK(st.find("  Base installed: YES (Storage: SD Card, Version: 0)\n  Update Title ID: 0100921016830800\n  Update installed: YES (Version: 65536)\n  DLCs installed: None\n  Save data present: YES (12 files, 480 KB)\n") != std::string::npos);
+    CHECK(st.find("[FF II - 01009B8016832000]\n  Base installed: YES (Storage: NAND/eMMC, Version: 0)\n  Update Title ID: 01009B8016832800\n  Update installed: NO\n") != std::string::npos);
+    CHECK(st.find("[FF III - 0100C46016834000]\n  Base installed: NO\n  Save data present: NO\n") != std::string::npos);
+    CHECK(st.find("[FF IV - 0100000000000001]\n  Base installed: unknown\n  Save data present: unknown\n") != std::string::npos);
+}
+
 int main(int argc, char** argv) {
     mkdir_build_host();
     test_dev_version();
@@ -880,6 +961,7 @@ int main(int argc, char** argv) {
     test_summary_and_history();
     test_album_and_flags();
     test_upload_pieces();
+    test_relay();
     test_reports();
     if (argc > 1) {
         test_apply(argv[1]);

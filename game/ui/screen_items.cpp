@@ -12,6 +12,7 @@
 
 #include "ffsm/platform.h"
 #include "ffsm/project.h"
+#include "game/ffpr_format.h"
 #include "game/ffpr_item_details.h"
 #include "game/ffpr_items.h"
 #include "logic/ui_logic.hpp"
@@ -70,7 +71,7 @@ class ItemsScreen : public Screen {
             if (ui::row("addid", "Add item by ID", "test tool: any id, count 1")) add_by_id(app);
             if (ui::row("addrange", "Add item range by ID", "test tool: first to last id (max " + std::to_string(ffpr::kRangeAddMax) + "), count 1 each")) add_range_by_id(app);
         }
-        ui::header("Items (" + std::to_string(shown.size()) + "): A changes the type, L/R +-1, ZL/ZR +-10 (1-" + std::to_string(ffpr::kItemStackMax) + "), Y removes, - info");
+        ui::header("Items (" + std::to_string(shown.size()) + "): A changes the type, L/R +-1, ZL/ZR +-10 (1-" + std::to_string(ffpr::item_stack_max(game)) + "), Y removes, - info");
         if (shown.empty()) ui::text("No items in this save.");
         else ui::grid("##items", static_cast<int>(shown.size()), 2, [&](int s) {
             const ffpr::ItemEntry& e = shown[static_cast<size_t>(s)];
@@ -87,7 +88,7 @@ class ItemsScreen : public Screen {
                 else if (app.pressed(BTN_ZL)) delta = -10;
                 else if (app.pressed(BTN_ZR)) delta = 10;
                 if (delta && e.editable()) {
-                    const int64_t want = std::clamp<int64_t>(e.count + delta, e.min_stack(), ffpr::kItemStackMax);
+                    const int64_t want = std::clamp<int64_t>(e.count + delta, e.min_stack(), ffpr::item_stack_max(game));
                     if (want != e.count && ffpr::set_item_stack(ctx_->cur, game, e.index, want)) ctx_->touched();
                 }
                 if (app.pressed(BTN_MINUS) && e.known) app.message(item_info(*ctx_, static_cast<uint32_t>(e.id)));

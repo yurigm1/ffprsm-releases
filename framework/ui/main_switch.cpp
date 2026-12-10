@@ -157,6 +157,25 @@ bool swkbd_number(const App::NumberRequest& rq, int64_t& out) {
     return true;
 }
 
+// The system software keyboard for free text (the optional contact e-mail). Blocking, like the numpad. Untested on device.
+bool swkbd_text(const App::TextRequest& rq, std::string& out) {
+    SwkbdConfig kbd;
+    if (R_FAILED(swkbdCreate(&kbd, 0))) return false;
+    swkbdConfigMakePresetDefault(&kbd);
+    swkbdConfigSetType(&kbd, SwkbdType_Normal);
+    swkbdConfigSetHeaderText(&kbd, rq.title.c_str());
+    swkbdConfigSetSubText(&kbd, rq.hint.c_str());
+    swkbdConfigSetStringLenMax(&kbd, rq.max_len);
+    swkbdConfigSetInitialText(&kbd, rq.initial.c_str());
+    swkbdConfigSetBlurBackground(&kbd, true);
+    char buf[256] = {0};
+    const Result rc = swkbdShow(&kbd, buf, sizeof(buf));
+    swkbdClose(&kbd);
+    if (R_FAILED(rc)) return false;
+    out = buf;  // an empty string clears the field
+    return true;
+}
+
 }  // namespace
 
 int main(int, char**) {
@@ -183,6 +202,7 @@ int main(int, char**) {
         App app;
         app.app_title = std::string(ffsm::project::kAppName) + " " + ffsm::platform::app_version();
         app.native_number = swkbd_number;
+        app.native_text = swkbd_text;
         app.set_tabs(root_tabs());
         while (appletMainLoop() && !app.quit_requested) {
             padUpdate(&pad);

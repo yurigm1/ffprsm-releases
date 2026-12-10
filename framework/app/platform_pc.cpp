@@ -161,6 +161,20 @@ bool now_utc_parts(int& y, int& mo, int& d, int& h, int& mi, int& s) {
     return true;
 }
 
+bool query_title_install(const std::string& title_id, TitleInstall& out) {
+    std::error_code ec;
+    out = TitleInstall();
+    out.base = fs::is_directory(saves_dir_for(title_id), ec);
+    if (!out.base) return true;
+    out.storage = "SD Card (PC mock)";
+    const char* e = std::getenv("FFSM_PC_UPDATES");
+    if (e && (std::string(",") + e + ",").find("," + title_id + ",") != std::string::npos) {
+        out.update = true;
+        out.update_version = 65536;
+    }
+    return true;
+}
+
 const char* game_id() { return project::active_title_id().c_str(); }
 const char* output_dir_label() { static const std::string s = "pc_sdmc/" + project::app_dir() + "/"; return s.c_str(); }
 const char* app_version() { return APP_VERSION; }

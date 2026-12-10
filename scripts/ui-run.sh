@@ -9,7 +9,8 @@
 # Scripts are fed to the app frame by frame (no sleeps, no window focus) and screenshots are the app's own framebuffer, so
 # runs are repeatable. Screenshot paths are repo-relative. Read them with any image viewer.
 # Test hooks passed through: FFSM_PC_FAIL=write|verify|commit|backup, FFSM_PC_FREE=<bytes>, FFSM_PC_USERS=2,
-# FFSM_PC_APPLET=1 (applet mode), FAKE_GITHUB_TOKEN=<t> (starts tests/fake_github.py for the Diagnostics tab).
+# FFSM_PC_APPLET=1 (applet mode), FAKE_GITHUB_TOKEN=<t> (starts tests/fake_github.py for the Diagnostics tab),
+# FAKE_RELAY=1 (starts tests/fake_relay.py on port 8097, signature ffsm-switch-diag-v1; put {"diag_relay_url":"http://127.0.0.1:8097/"} in config.json).
 # game/tools/pc-start.sh (optional, project file) is sourced inside the container before the app starts (fake servers, env).
 . "$(dirname "$0")/lib.sh"
 SECONDS_OPEN=600; SHOT=""; KEYS=""; CONFIG=""; SCRIPT=""
@@ -50,11 +51,12 @@ exec docker run --rm -u "$U" -v "$ROOT":/work -w "/work/$B" \
   -v /tmp/.X11-unix:/tmp/.X11-unix -e DISPLAY=:0 -e HOME=/tmp -e XDG_RUNTIME_DIR=/tmp/xdg \
   -e FFSM_SAVES_DIR="/work/$B/test_saves" -e FFSM_PC_USERS="${FFSM_PC_USERS:-1}" -e FFSM_PC_APPLET="${FFSM_PC_APPLET:-}" \
   -e FFSM_PC_FAIL="${FFSM_PC_FAIL:-}" -e FFSM_PC_FREE="${FFSM_PC_FREE:-}" -e FFSM_SCRIPT="$SCRIPT" -e OPEN="$SECONDS_OPEN" \
-  -e FAKE_GITHUB_TOKEN="${FAKE_GITHUB_TOKEN:-}" -e EXE="$APP_ID" -e B="$B" -e NO_PROXY=127.0.0.1,localhost -e no_proxy=127.0.0.1,localhost \
+  -e FAKE_GITHUB_TOKEN="${FAKE_GITHUB_TOKEN:-}" -e FAKE_RELAY="${FAKE_RELAY:-}" -e EXE="$APP_ID" -e B="$B" -e NO_PROXY=127.0.0.1,localhost -e no_proxy=127.0.0.1,localhost \
   "$PC_IMAGE" sh -c '
     mkdir -p -m 700 /tmp/xdg
     # optional project hook, run inside the container before the app starts: starts fake servers, exports env (FFSM Hub: a fake GitHub)
     [ -f /work/game/tools/pc-start.sh ] && . /work/game/tools/pc-start.sh
     if [ -n "$FAKE_GITHUB_TOKEN" ]; then mkdir -p /tmp/ghout; python3 /work/tests/fake_github.py 8099 /tmp/ghout "$FAKE_GITHUB_TOKEN" & sleep 1; fi
-    if [ -n "$FFSM_SCRIPT" ]; then ./"$EXE" > "/work/$B/ui.log" 2>&1; rc=$?; grep -v "^$" "/work/$B/ui.log" | tail -5; pkill -f fake_github.py || true; exit $rc
+    if [ -n "$FAKE_RELAY" ]; then mkdir -p /tmp/relayout; python3 /work/tests/fake_relay.py 8097 /tmp/relayout ffsm-switch-diag-v1 & sleep 1; fi
+    if [ -n "$FFSM_SCRIPT" ]; then ./"$EXE" > "/work/$B/ui.log" 2>&1; rc=$?; grep -v "^$" "/work/$B/ui.log" | tail -5; pkill -f fake_github.py || true; pkill -f fake_relay.py || true; exit $rc
     else timeout "$OPEN" ./"$EXE"; fi'

@@ -21,13 +21,13 @@ separate title on the console, each with its own saves).
   backed-up slot into the next free slot.
 - Every change to a save is preceded by a verified backup of all saves, checked before and after; any failure leaves the game
   untouched.
-- Edits **Gil** (0 to 9,999,999, typed), the **Items** of a slot (stack 1-99, type, add, remove, with the game's own descriptions and
+- Edits **Gil** (typed, up to the game's own limit: 999,999 in FF I, 9,999,999 in FF II-VI), the **Items** of a slot (stack 1-99, type, add, remove, with the game's own descriptions and
   stats on the details page) and its **Key items** (add or remove, with a story warning), with three save modes: **safe** (writes a zip you import
   with JKSV, asking whether to add the edit as a new slot or replace the slot; the default), **override** (replaces the slot) and **append**
   (adds the edit as a new slot).
 - **Mod history** records every change and can undo most of them; **Manage history** cleans it up per game.
 - **Restore** has a game filter and **Bulk manage saves** to delete old backups per game (all, manual only, automatic only, keep the newest manual).
-- Optional **diagnostics upload** (crash reports, the app log and your saves) to a GitHub repository you own.
+- **Diagnostics** (optional): send a report to the maintainer's relay service, or save it to the SD card (see "Diagnostics and privacy").
 
 ## Install
 
@@ -51,6 +51,15 @@ All data (config, backups, history, logs) is kept in `sdmc:/switch/ffsm/ffprsm/`
 2. Open the tab of the game (**FF I SAVES** ... **FF VI SAVES**), pick a slot, make your changes in **Mods**, then use the write row.
 3. **Restore**: bring back a backup, or clean up old ones. **Mod history**: what the app changed, with an undo entry.
 
+## Diagnostics and privacy
+
+The **Diagnostics** tab is always available. "Send diagnostics" uploads one zip to the maintainer's relay service. It contains: the app
+version, the firmware version, Atmosphere crash and fatal reports of the **last 24 hours** (those folders can also hold reports of other
+homebrew), the app log, and which supported games are installed (with their update and save status). **Screenshots and save files are
+opt-in** (two toggles, off by default), and the e-mail address is **optional**. Nothing else is read. The relay keeps a report for 60 days;
+only the developer can read it. If the upload fails, the app saves the same zip to the SD card and shows the path, so you can attach it to
+an issue instead. The app never shows the private issue URL.
+
 
 ## About the source
 
@@ -63,30 +72,34 @@ Nintendo, not for profit. "Final Fantasy" and the game names belong to their own
 The app is built with the devkitPro Docker image (no host install needed):
 
 ```
-scripts/ui-build.sh switch 1.0.0     # the NRO, with the devkitPro/devkita64 image
+scripts/ui-build.sh switch 1.0.1     # the NRO, with the devkitPro/devkita64 image
 scripts/ui-build.sh pc               # a PC preview (GLFW + OpenGL), needs scripts/pc-image.sh once
 ```
 
 `scripts/ui-build.sh` and the other scripts read the project identity from `project.conf`. Host tests (native g++):
 `make -f Makefile.host test`.
 
-**Two inputs are not included and must be supplied by the builder:**
+**The builder must supply the save key; two publisher-text tables are optional:**
 
 1. **The save key file `game/generated/ffpr_key.inc` is NOT included.** It holds the encryption parameters of the game's save files
    (two 32-byte arrays, `kFfprKey` and `kFfprIv`, as `static const unsigned char`). They come from the game's own save encryption and can be
-   obtained from the public documentation of the save format. Without this file the Switch build stops with an error (`game/game.cmake`),
+   obtained from the public documentation of the save format. Without this file the Switch/PC build stops with an error (`game/game.cmake`),
    because the app could not read or write any save.
-2. **The item details table `game/generated/ffpr_item_details.inc` (descriptions, stats, equip lists, prices) is not included because of
-   potential rights issues.** Without it you get a **lite build**: everything works, but the Minus page of an item shows only its name,
-   category and the facts of your save. A user can generate the full set of information from their own copy of the game with the NSP
-   pipeline in `docs/kb/tools/nsp` (it reads your own dump; see its README), then `python3 -I game/tools/gen_item_details.py --data DIR`,
-   or simply read it in the game.
+2. **The item details table `game/generated/ffpr_item_details.inc` (descriptions, stats, equip lists, prices) and the key item descriptions
+   table `game/generated/ffpr_key_item_descriptions.inc` are not included because of potential rights issues.** Without them you get a
+   **lite build**: everything works, but the Minus page of an item shows only its name, category and the facts of your save, and a key item
+   confirmation shows the name and the warning without the description. A user can generate both from their own copy of the game with the
+   NSP pipeline in `docs/kb/tools/nsp` (it reads your own dump; see its README), then
+   `python3 -I game/tools/gen_item_details.py --data DIR` and `python3 -I game/tools/gen_key_items.py --data DIR`, or simply read the
+   information in the game.
 
-The item id tables (`game/generated/ffpr_items.inc`) and the key item names are included; the generators in `game/tools/` can rebuild
-all of them from the master data of your own copy of the game (`--data DIR` or `FFPR_MASTER_DATA`).
+The item id tables (`game/generated/ffpr_items.inc`) and the key item **names** (`game/generated/ffpr_key_items.inc`) are included; the
+generators in `game/tools/` can rebuild all of them from the master data of your own copy of the game (`--data DIR` or
+`FFPR_MASTER_DATA`). The key item generator writes the names file and the optional descriptions file.
 
-Without the key file the host build is a lite build too: `make -f Makefile.host test` builds and runs only the framework tests and prints a
-notice. The game tests need the key and saves of your own game (`tests/fixtures/ref`, not included); they skip themselves without them.
+Without the key file the host test build runs only the framework tests and prints a notice (the game half is simply absent; this is not a
+"lite build"). The game tests need the key and saves of your own game (`tests/fixtures/ref`, not included); they skip themselves without
+them.
 
 ## License
 

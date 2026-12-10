@@ -9,6 +9,9 @@ out/
 *.nacp
 # reference clones of other projects (read only, never committed)
 tools/ref/
+# Python bytecode (the knowledge-base scripts and the generators)
+__pycache__/
+*.pyc
 # agent worktrees
 .claude/
 # the real config holds a GitHub token: never commit it (only config.example.json, with a placeholder, is tracked)
@@ -19,6 +22,7 @@ config.json
 # private inputs of a build (see the README, Build from source)
 game/generated/ffpr_key.inc
 game/generated/ffpr_item_details.inc
+game/generated/ffpr_key_item_descriptions.inc
 tests/fixtures/
 docs/kb/source/
 docs/kb/data/

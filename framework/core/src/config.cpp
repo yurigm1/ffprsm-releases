@@ -2,6 +2,7 @@
 #include "ffsm/config.h"
 
 #include "ffsm/project.h"
+#include "ffsm/relay.h"
 
 #include <cctype>
 #include <cstdlib>
@@ -113,6 +114,19 @@ bool parse_config(const std::string& json, Config& out, std::string& err) {
     get("author_name", c.author_name);
     get("author_email", c.author_email);
     get("api_base", c.api_base);
+    get("diag_contact_email", c.diag_contact_email);
+    get("diag_relay_url", c.diag_relay_url);
+    get("diag_relay_signature", c.diag_relay_signature);
+    c.diag_contact_email = strip_header_text(c.diag_contact_email, 200);
+    if (!c.diag_contact_email.empty() && !valid_contact_email(c.diag_contact_email)) {
+        c.warnings.push_back("diag_contact_email is not a valid e-mail address: ignored");
+        c.diag_contact_email.clear();
+    }
+    if (!c.diag_relay_url.empty() && !relay_url_ok(c.diag_relay_url)) {
+        c.warnings.push_back("diag_relay_url must start with https://: using the default relay");
+        c.diag_relay_url.clear();
+    }
+    c.diag_relay_signature = strip_header_text(c.diag_relay_signature, 128);
     while (!c.api_base.empty() && c.api_base.back() == '/') c.api_base.pop_back();
     while (!c.inbox_dir.empty() && c.inbox_dir.back() == '/') c.inbox_dir.pop_back();
 
@@ -204,6 +218,9 @@ std::vector<int> diag_save_title_indexes(const Config& cfg) {
     }
     return out;
 }
+
+std::string Config::relay_url() const { return diag_relay_url.empty() ? std::string(project::kDiagRelayUrl) : diag_relay_url; }
+std::string Config::relay_signature() const { return diag_relay_signature.empty() ? std::string(project::kDiagRelaySignature) : diag_relay_signature; }
 
 bool Config::upload_ready() const { return upload_missing().empty(); }
 

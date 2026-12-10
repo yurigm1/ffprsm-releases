@@ -55,6 +55,27 @@ struct DiagTitleSaves {
 // "saves included: FF I (23 files), FF II (11 files)\nsaves skipped: FF III (no save data)\n" (lines only when non-empty).
 std::string diag_saves_info(const std::vector<DiagTitleSaves>& per_title);
 
+// ---- installed-game status (info.txt section "Supported Titles Status") ----
+// What the console says about one title (platform::query_title_install). Versions are the integer version of the content meta.
+struct TitleInstall {
+    bool base = false;            // the base game is installed (or a game card is inserted)
+    std::string storage;          // "SD Card", "NAND/eMMC", "Game card"...
+    uint32_t base_version = 0;
+    bool update = false;          // an update (patch, title id base|0x800) is installed
+    uint32_t update_version = 0;
+    int dlc = 0;                  // installed add-on content entries
+};
+struct TitleStatus {
+    std::string name;             // short name ("FF I")
+    std::string id;               // 16 hex digits
+    bool install_known = false;   // false = the query failed: printed as "unknown", never an error
+    TitleInstall install;
+    int save_state = -1;          // -1 unknown, 0 no save data, 1 save data present
+    size_t save_files = 0, save_bytes = 0;
+};
+// "=== Supported Titles Status ===" + one block per title (ends with a newline). Never fails: missing data prints "unknown".
+std::string format_title_status(const std::vector<TitleStatus>& titles);
+
 std::vector<uint8_t> build_diag_zip(const std::vector<DiagFile>& files, uint16_t dos_date, uint16_t dos_time);
 
 // "diag-YYYYMMDD-HHMMSS-<version>.zip" with the version reduced to safe characters.

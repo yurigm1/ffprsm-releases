@@ -103,6 +103,38 @@ bool now_utc_parts(int& y, int& mo, int& d, int& h, int& mi, int& s) {
     return true;
 }
 
+// Asks ns (the application manager) for the content meta of the title: base game (type Application), update (Patch) and add-on content.
+// ns is opened for this call only and closed again (a service left open survives into the next NRO, see LESSONS.md). Untested on device.
+bool query_title_install(const std::string& title_id, TitleInstall& out) {
+    out = TitleInstall();
+    if (R_FAILED(nsInitialize())) return false;
+    NsApplicationContentMetaStatus list[64];
+    s32 count = 0;
+    const Result rc = nsListApplicationContentMetaStatus(project::title_id_to_number(title_id), 0, list, 64, &count);
+    nsExit();
+    if (R_FAILED(rc)) return false;
+    for (s32 i = 0; i < count && i < 64; ++i) {
+        const NsApplicationContentMetaStatus& m = list[i];
+        if (m.meta_type == NcmContentMetaType_Application) {
+            out.base = true;
+            out.base_version = m.version;
+            switch (m.storageID) {
+                case NcmStorageId_GameCard: out.storage = "Game card"; break;
+                case NcmStorageId_SdCard: out.storage = "SD Card"; break;
+                case NcmStorageId_BuiltInUser: out.storage = "NAND/eMMC"; break;
+                case NcmStorageId_BuiltInSystem: out.storage = "System NAND"; break;
+                default: out.storage = "storage " + std::to_string(m.storageID); break;
+            }
+        } else if (m.meta_type == NcmContentMetaType_Patch) {
+            if (!out.update || m.version > out.update_version) out.update_version = m.version;
+            out.update = true;
+        } else if (m.meta_type == NcmContentMetaType_AddOnContent) {
+            ++out.dlc;
+        }
+    }
+    return true;
+}
+
 const char* game_id() { return project::active_title_id().c_str(); }
 const char* output_dir_label() { static const std::string s = project::sd_app_dir(); return s.c_str(); }
 const char* app_version() { return APP_VERSION; }

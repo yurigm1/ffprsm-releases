@@ -71,7 +71,9 @@ static bool read_slot_json_t(const std::vector<uint8_t>& file, ffpr::JVal& root,
 // Gil edit (mod area 1) on EVERY slot file of an export (slots, auto, quick): +1, Max and 0 where they differ from the stored Gil;
 // only userData.owendGil changes (text compare of the nested string, outer JSON identical), the rebuilt file is a valid slot of its own
 // name, re-opens with the new value, the describer reports exactly one "Gil" row; refusals change nothing; an unchanged set is lossless.
-static int check_gil_edits(const ZipFiles& z, const char* label) {
+static int check_gil_edits(const ZipFiles& z, const char* label, int game) {
+    ffsm::project::select_title(game);
+    const int64_t gmax = ffpr::gil_max(game);   // 999,999 in FF I, 9,999,999 in FF II-VI
     int slots = 0;
     for (const auto& f : z) {
         if (!game::is_slot_name(f.first)) continue;
@@ -79,16 +81,16 @@ static int check_gil_edits(const ZipFiles& z, const char* label) {
         game::Doc d; std::string err;
         CHECK(game::doc_open(f.first, f.second, d, err));
         int64_t g0 = -1;
-        CHECK(ffpr::get_gil(d, g0) && g0 >= 0 && g0 <= ffpr::kGilMax);
+        CHECK(ffpr::get_gil(d, g0) && g0 >= 0 && g0 <= gmax);
         const std::string ud0 = d.root.get("userData")->s;
         const std::string old_field = "\"owendGil\":" + std::to_string(g0);
         CHECK(ud0.find(old_field) != std::string::npos && ud0.find(old_field) == ud0.rfind(old_field));   // exactly one copy of the field
         { game::Doc u = d; CHECK(ffpr::set_gil(u, g0) && game::doc_same(u, d) && game::doc_file(u) == f.second); }   // no-op set is lossless, stale tail kept
-        { game::Doc u = d; CHECK(!ffpr::set_gil(u, ffpr::kGilMax + 1) && !ffpr::set_gil(u, -1) && !ffpr::set_gil(u, INT64_MAX) && !ffpr::set_gil(u, INT64_MIN) &&
+        { game::Doc u = d; CHECK(!ffpr::set_gil(u, gmax + 1) && !ffpr::set_gil(u, 1000000 * (game == 0 ? 1 : 10)) && !ffpr::set_gil(u, 10000000) && !ffpr::set_gil(u, -1) && !ffpr::set_gil(u, INT64_MAX) && !ffpr::set_gil(u, INT64_MIN) &&
                                  game::doc_same(u, d) && game::doc_file(u) == f.second); }   // refusals change nothing
-        const int64_t targets[3] = {g0 + 1, ffpr::kGilMax, 0};
+        const int64_t targets[3] = {g0 + 1, gmax, 0};
         for (int64_t v : targets) {
-            if (v == g0 || v > ffpr::kGilMax) continue;
+            if (v == g0 || v > gmax) continue;
             game::Doc e = d;
             CHECK(ffpr::set_gil(e, v));
             int64_t got = -1;
@@ -243,6 +245,7 @@ static void check_add_by_id(const game::Doc& d, int game, const std::vector<uint
 
 static int check_item_edits(const ZipFiles& z, const char* label, int game) {
     ffsm::project::select_title(game);
+    const int64_t stack_max = ffpr::item_stack_max(game);
     int slots = 0, editable_total = 0, type_edits = 0;
     bool by_id_done = false;
     for (const auto& f : z) {
@@ -261,7 +264,7 @@ static int check_item_edits(const ZipFiles& z, const char* label, int game) {
             CHECK(ids.insert(e.id).second);
             CHECK(e.marker || e.known);
             if (!e.marker) { const ffpr::ItemType* ot = ffpr::find_item_type(game, e.id); CHECK(ot && ot->unverified == 0); }   // an id in the owner's exports loads in the game: verified, never labelled
-            CHECK(e.worn_max_index <= e.count && e.worn <= e.count && e.count >= 1 && e.count <= ffpr::kItemStackMax);
+            CHECK(e.worn_max_index <= e.count && e.worn <= e.count && e.count >= 1 && e.count <= stack_max);
             if (e.marker) { ++markers; CHECK(e.count >= 5 && !e.editable()); }
         }
         CHECK(markers >= 4 && markers <= 5);
@@ -283,9 +286,9 @@ static int check_item_edits(const ZipFiles& z, const char* label, int game) {
                     !ffpr::set_item_stack(u, game, items.size(), 5) && !ffpr::set_item_stack(u, game, 100000, 5));
               if (e.min_stack() > 1) CHECK(!ffpr::set_item_stack(u, game, e.index, e.min_stack() - 1));
               CHECK(game::doc_same(u, d) && game::doc_file(u) == f.second); }
-            const int64_t targets[3] = {e.min_stack(), ffpr::kItemStackMax, e.count + 1};
+            const int64_t targets[3] = {e.min_stack(), stack_max, e.count + 1};
             for (int64_t v : targets) {
-                if (v == e.count || v > ffpr::kItemStackMax || v < e.min_stack()) continue;
+                if (v == e.count || v > stack_max || v < e.min_stack()) continue;
                 game::Doc ed = d;
                 CHECK(ffpr::set_item_stack(ed, game, e.index, v));
                 std::vector<ffpr::ItemEntry> after;
@@ -406,7 +409,7 @@ static int check_item_edits(const ZipFiles& z, const char* label, int game) {
             int64_t fresh = -1;
             for (const auto& t : ffpr::offered_item_types(game)) if (!ids.count(t.id)) { fresh = t.id; break; }
             CHECK(fresh > 0);
-            const int64_t counts[2] = {1, ffpr::kItemStackMax};
+            const int64_t counts[2] = {1, stack_max};
             for (int64_t cnt : counts) {
                 game::Doc ed = d;
                 CHECK(ffpr::add_item(ed, game, fresh, cnt));
@@ -852,6 +855,20 @@ int main(int argc, char** argv) {
         CHECK(ffpr::timestamp_text("12/1/2026 7:49:59 PM") == "2026-12-01 19:49" && ffpr::timestamp_text("1/5/2027 12:03:00 AM") == "2027-01-05 00:03" && ffpr::timestamp_text("x").empty());
     }
 
+    // ---- per-game limits (generated from the games' own game_constant_int; no fixtures needed) ----
+    {
+        CHECK(ffpr::gil_max(0) == 999999);   // FF I: the game's own cap
+        for (int g = 1; g < 6; ++g) CHECK(ffpr::gil_max(g) == 9999999);
+        CHECK(ffpr::limits_for_game(5).exp == 15000000 && ffpr::limits_for_game(0).exp == 9999999);
+        for (int g = 0; g < 6; ++g) CHECK(ffpr::limits_for_game(g).item_stack == 99 && ffpr::item_stack_max(g) == 99 && ffpr::limits_for_game(g).level == 99);
+        CHECK(ffpr::gil_max(-1) == 999999 && ffpr::gil_max(6) == 999999);   // an unlisted title gets the strictest limit
+        ffsm::project::select_title(0);
+        CHECK(ffpr::gil_max_active() == 999999);
+        ffsm::project::select_title(1);
+        CHECK(ffpr::gil_max_active() == 9999999);
+        ffsm::project::select_title(0);
+    }
+
     // ---- the six exports ----
     int files_checked = 0, tails = 0;
     for (const Expect& ex : kExpect) {
@@ -859,7 +876,7 @@ int main(int argc, char** argv) {
         CHECK(load_export("ff" + std::to_string(ex.game), z));
         if (z.empty()) continue;
         std::printf("FF%d: %zu files\n", ex.game, z.size());
-        CHECK(check_gil_edits(z, ("FF" + std::to_string(ex.game)).c_str()) == (ex.has_quick ? 4 : 3));   // slot 1, slot 2, auto (+ quick)
+        CHECK(check_gil_edits(z, ("FF" + std::to_string(ex.game)).c_str(), ex.game - 1) == (ex.has_quick ? 4 : 3));   // slot 1, slot 2, auto (+ quick)
         CHECK(check_item_edits(z, ("FF" + std::to_string(ex.game)).c_str(), ex.game - 1) == (ex.has_quick ? 4 : 3));
         // every save file: decrypts, rebuilds BYTE FOR BYTE through unpack/pack (stale tails included)
         for (const auto& f : z) {
@@ -965,14 +982,16 @@ int main(int argc, char** argv) {
         CHECK(!game::inspect(kProgress, *pr).valid && !game::inspect(kProgress, *pr).reason.empty());
         // Gil edit: only owendGil changes, limits, the rebuilt file is valid and describes itself
         game::Doc e = d1;
-        CHECK(ffpr::set_gil(e, ffpr::kGilMax) && !ffpr::set_gil(e, ffpr::kGilMax + 1) && !ffpr::set_gil(e, -1));
+        ffsm::project::select_title(ex.game - 1);
+        const int64_t gmax = ffpr::gil_max(ex.game - 1);
+        CHECK(ffpr::set_gil(e, gmax) && !ffpr::set_gil(e, gmax + 1) && !ffpr::set_gil(e, -1));
         game::doc_after_edit(e);
         const auto ef = game::doc_file(e);
         CHECK(!ef.empty() && ef != *s1 && game::inspect(kSlot1, ef).valid && !game::doc_same(d1, e));
         const auto ch = describe_changes(d1, e);
-        CHECK(ex.gil == ffpr::kGilMax || (ch.size() == 1 && ch[0].label == "Gil" && ch[0].after == "9.999.999" && pending_summary(ch) == "Gil"));
+        CHECK(ex.gil == gmax || (ch.size() == 1 && ch[0].label == "Gil" && ch[0].after == ffpr::group_digits(gmax) && pending_summary(ch) == "Gil"));
         game::Doc back;
-        CHECK(game::doc_open(kSlot1, ef, back, err) && ffpr::summarize(back.root, b, err) && b.gil == ffpr::kGilMax);
+        CHECK(game::doc_open(kSlot1, ef, back, err) && ffpr::summarize(back.root, b, err) && b.gil == gmax);
         CHECK(ffpr::set_gil(back, ex.gil) && game::doc_same(back, d1));   // setting it back restores the same content
         CHECK(game::doc_info(d1).size() >= 4 && game::doc_info(d1)[2].first == "Gil");
         (void)ex.title_id;
@@ -1008,7 +1027,7 @@ int main(int argc, char** argv) {
                 const SaveInfo si = game::inspect(f.first, f.second);
                 CHECK(si.valid && si.slot == ids[g][f.first]);
             }
-            CHECK(check_gil_edits(z, dirs[g]) == 22);
+            CHECK(check_gil_edits(z, dirs[g], g == 0 ? 0 : 5) == 22);
             CHECK(check_item_edits(z, dirs[g], g == 0 ? 0 : 5) == 22);   // ff1_full, ff6_full
             CHECK(names.size() == 24 && slot_files == 22);   // 20 slots + auto + quick + progress + settings = 24 files
             // table: slot N's name holds JSON id N; auto / quick / progress / settings by name

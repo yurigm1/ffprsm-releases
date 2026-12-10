@@ -67,9 +67,12 @@ int main() {
         // ---- the table ----
         const auto& kt = ffpr::key_item_types(g);
         CHECK(kt.size() == expect_count[g]);
+        bool has_descs = false;   // the descriptions are an optional private table: a lite build has names only
+        for (const auto& k : kt) if (ffpr::key_item_description(g, k.id)[0]) { has_descs = true; break; }
         std::set<uint32_t> ids;
         for (const auto& k : kt) {
-            CHECK(k.name && k.name[0] && k.description);
+            const char* kd = ffpr::key_item_description(g, k.id);
+            CHECK(k.name && k.name[0] && (!has_descs || (kd && kd[0])));
             CHECK(ids.insert(k.id).second);                           // unique
             CHECK(ffpr::find_item_type(g, k.id) == nullptr);          // a key item is never in the normal item table
             CHECK(!ffpr::is_empty_marker(g, k.id));
@@ -136,7 +139,8 @@ int main() {
             CHECK(row && ch.size() == 1);
             // the confirmation: name, description, the warning
             const std::string ct = ffpr::add_key_item_confirm_text(g, id);
-            CHECK(ct.find(k.name) != std::string::npos && ct.find(k.description) != std::string::npos && ct.find(ffpr::key_item_warning()) != std::string::npos);
+            const char* kd = ffpr::key_item_description(g, id);
+            CHECK(ct.find(k.name) != std::string::npos && (!has_descs || ct.find(kd) != std::string::npos) && ct.find(ffpr::key_item_warning()) != std::string::npos);
             // remove it again: the original bytes
             CHECK(ffpr::remove_key_item(u, g, kv.size() - 1));
             CHECK(game::doc_same(u, d) && game::doc_file(u) == original);

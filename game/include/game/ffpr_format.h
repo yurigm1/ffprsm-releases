@@ -35,7 +35,19 @@ constexpr int kAutoSaveId = 21, kQuickSaveId = 22;     // V (Q1 settled: file 7n
                                                        // the owner's FF I export without quick save holds 7nCxy... but not Rl18o...)
 
 // ---- limits (see the research notes) ----
-constexpr int64_t kGilMax = 9999999;  // H (two editors)
+// The games' OWN limits, from the master table game_constant_int (generated: game/generated/ffpr_limits.inc by game/tools/gen_limits.py).
+// FF I caps Gil at 999,999; FF II-VI at 9,999,999 (1.0.0 wrongly allowed 9,999,999 everywhere). `game` = 0..5 = FF I..VI = project::active_title_index().
+struct Limits {
+    int64_t gil;         // MAX_GIL
+    int item_stack;      // MAX_ITEM
+    int level;           // MAX_LV
+    int64_t exp;         // MAX_EXP
+};
+// The limits of a game; an index outside 0..5 (a title the app does not list) gets the strictest value of each limit.
+const Limits& limits_for_game(int game);
+inline int64_t gil_max(int game) { return limits_for_game(game).gil; }
+inline int item_stack_max(int game) { return limits_for_game(game).item_stack; }
+int64_t gil_max_active();  // gil_max(project::active_title_index())
 
 // ---- reading ----
 // Parses the JSON-in-string field `key` of a slot ("userData", "mapData", ...). False when absent or not JSON.
@@ -59,6 +71,8 @@ std::string timestamp_text(const std::string& raw);
 // Gil is userData.owendGil in every game and every slot file incl. auto / quick save (V: 67 slot files of the six exports and both
 // full sets, all ints; no other copy of it exists: only totalGil, "total earned", which is left alone: see the research notes, row 'Total Gil').
 bool get_gil(const ffsm::game::Doc& d, int64_t& gil);  // false when the slot has no readable Gil
-bool set_gil(ffsm::game::Doc& d, int64_t gil);         // false outside 0..kGilMax or when the slot has no Gil; changes nothing else
+// false outside 0..gil_max(game) or when the slot has no Gil; changes nothing else. Without `game`: the active title's limit.
+bool set_gil(ffsm::game::Doc& d, int64_t gil, int game);
+bool set_gil(ffsm::game::Doc& d, int64_t gil);
 
 }  // namespace ffpr

@@ -2,7 +2,8 @@
 # Stable channel (ONLY when the owner asks for a release):
 #   scripts/release.sh            release the version in VERSION as tag v<VERSION> with asset <APP_ID>.nro
 #   scripts/release.sh 0.4.0      the same, but the argument must equal VERSION (a guard against typos)
-#   scripts/release.sh sync       only copy release-repo/* (README, LICENSE, sphaira JSONs) to $RELEASES_REPO
+#   scripts/release.sh sync       only copy release-repo/ to $RELEASES_REPO: README, LICENSE and the sphaira JSONs; with PUBLIC_SOURCE=1 in
+#                                 project.conf only the sphaira JSONs (README, LICENSE and the source come from tools/export-public.sh)
 # Env: NOTES="release notes" (optional). Refuses an existing tag. Runs the host tests first.
 . "$(dirname "$0")/lib.sh"
 
@@ -12,12 +13,18 @@ sync_repo() {
     if gh repo clone "$RELEASES_REPO" "$tmp/r" -- -q 2>/dev/null; then :; else
         mkdir -p "$tmp/r" && git -C "$tmp/r" init -q -b main && git -C "$tmp/r" remote add origin "https://github.com/$RELEASES_REPO.git"
     fi
-    cp release-repo/ffprsm.json "$tmp/r/"   # only the sphaira json: README, LICENSE and the source come from tools/export-public.sh
+    if [ "${PUBLIC_SOURCE:-0}" = 1 ]; then
+        cp release-repo/*.json "$tmp/r/"   # only the sphaira JSONs: README, LICENSE and the source come from tools/export-public.sh
+        msg="Update sphaira json"; what="release-repo/*.json"
+    else
+        cp release-repo/* "$tmp/r/"
+        msg="Update README / sphaira json"; what="release-repo/"
+    fi
     git -C "$tmp/r" add -A
     if git -C "$tmp/r" diff --cached --quiet; then echo "releases repo already up to date"; return; fi
-    git -C "$tmp/r" -c user.name="$(git config user.name)" -c user.email="$(git config user.email)" commit -q -m "Update sphaira json"
+    git -C "$tmp/r" -c user.name="$(git config user.name)" -c user.email="$(git config user.email)" commit -q -m "$msg"
     env -u GITHUB_TOKEN git -C "$tmp/r" push -q -u origin HEAD
-    echo "synced release-repo/ffprsm.json to $RELEASES_REPO"
+    echo "synced $what to $RELEASES_REPO"
 }
 
 if [ "${1:-}" = "sync" ]; then sync_repo; exit 0; fi

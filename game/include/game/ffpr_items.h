@@ -14,7 +14,7 @@ namespace ffpr {
 
 constexpr uint8_t kKeyItemCategory = 6;  // KEY items (FF IV Crystal, Membership Pass...) belong in importantOwendItemList, not in the normal list: known and displayed when a save holds
                                          // them (owner round 2, issue #13), but never offered by the Add-item / type pickers and never written by add_item / set_item_type
-constexpr int kItemStackMax = 99;  // H (a reference editor FF IV and a reference editor FF VI: 99; stack 1..99, see the research notes)
+// Stack 1..item_stack_max(game), from the games' own MAX_ITEM (game/generated/ffpr_limits.inc; see ffpr_format.h).
 
 // One entry of a game's item table (index 0..5 = FF I..VI = project::active_title_index()).
 struct ItemType {
@@ -58,7 +58,7 @@ bool list_items(const ffsm::game::Doc& d, int game, std::vector<ItemEntry>& out)
 // whether it holds ids or positions: type changes are refused then (stack changes keep the list valid).
 bool sort_list_empty(const ffsm::game::Doc& d);
 
-// Stack of entry `index`: 1..kItemStackMax and not below ItemEntry::min_stack(); the entry must be editable. Changes nothing else.
+// Stack of entry `index`: 1..item_stack_max(game) and not below ItemEntry::min_stack(); the entry must be editable. Changes nothing else.
 bool set_item_stack(ffsm::game::Doc& d, int game, size_t index, int64_t count);
 // Type (content id) of entry `index`, count unchanged. The new id must be in the game's table, not a marker, not the current id and not
 // already in the stock (the game rejects duplicates, a reference editor: research notes rule 4); the sort list must be empty. An UNWORN entry may take any
@@ -71,7 +71,7 @@ bool set_item_type(ffsm::game::Doc& d, int game, size_t index, int64_t new_id);
 std::string item_type_problem(const ffsm::game::Doc& d, int game, size_t index, int64_t new_id);
 
 // Adds a new entry {contentId: id, count: count} at the END of the stock (a reference editor pushes a new entry the same way). Refused:
-// a marker, an id that is not in the game's table (key items are not in it), an id already in the stock, a count outside 1..kItemStackMax,
+// a marker, an id that is not in the game's table (key items are not in it), an id already in the stock, a count outside 1..item_stack_max(game),
 // a non-empty sort list (the game's own order would not list the new entry: untested), a slot without a readable inventory.
 bool add_item(ffsm::game::Doc& d, int game, int64_t id, int64_t count);
 // Removes entry `index` of the normal list (a reference editor removes an entry when its count is set to 0). Refused: a marker, a worn entry, a non-empty
@@ -127,17 +127,19 @@ std::string id_runs_text(const std::vector<int64_t>& ids);
 // ---- KEY ITEMS (mod area 3, docs/MODS_ROADMAP_FFPR.md) ----
 // Key items live in userData.importantOwendItemList (the same entry shape {contentId, count}). The game's own master data tells which ids are key items
 // (master item.txt type_id = 2; 17 / 14 / 12 / 14 / 16 / 13 ids in FF I..VI, all verified in the game by the owner).
-// Names and descriptions: game/generated/ffpr_key_items.inc (game/tools/gen_key_items.py, from the games' own text). The game files an item under its
-// own tab by the item's type, so a key item added to either list shows under Key items; the screen writes to the key list.
+// Names: game/generated/ffpr_key_items.inc (game/tools/gen_key_items.py, from the games' own text). Descriptions are publisher text in
+// the optional private game/generated/ffpr_key_item_descriptions.inc (the public source ships names only; the build stays valid without it).
+// The game files an item under its own tab by the item's type, so a key item added to either list shows under Key items; the screen writes
+// to the key list.
 struct KeyItemType {
     uint32_t id;
     const char* name;
-    const char* description;
 };
 const std::vector<KeyItemType>& key_item_types(int game);          // the key items of the game, sorted by id
 const KeyItemType* find_key_item_type(int game, int64_t id);       // nullptr: not a key item of this game
 bool is_key_item(int game, int64_t id);
 std::string key_item_name(int game, int64_t id);                   // the game's name; "Item <id>" for an id that is not a key item of the game
+const char* key_item_description(int game, int64_t id);            // the publisher's text; "" when the private descriptions table is absent
 // Why add_key_item would refuse ("" = it would work): the id must be a key item of this game and must not be in EITHER list (the game rejects the
 // same id twice), the save needs a readable key list. The sort list of the normal list does not apply to the key list.
 std::string add_key_item_problem(const ffsm::game::Doc& d, int game, int64_t id);

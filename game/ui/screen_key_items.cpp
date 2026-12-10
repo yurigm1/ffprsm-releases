@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // GAME FILE: the Key items mod area of FFPR (mod area 3, docs/MODS_ROADMAP_FFPR.md): the key list of a slot (userData.importantOwendItemList).
-// Names and descriptions come from the game's own master data (game/generated/ffpr_key_items.inc). "Add key item" offers the key items of this
+// Names come from the game's own master data (game/generated/ffpr_key_items.inc); descriptions are the optional private
+// ffpr_key_item_descriptions.inc (a lite build shows names only). "Add key item" offers the key items of this
 // game that the save does not hold (a picker with the description as the detail), then a confirmation with the story warning; Y removes an entry
 // after a confirmation; Minus shows the description. A key list entry whose id is not a key item of the game (written by a test tool) is listed
 // and removable too. The game files an item under its own tab by the item's type: a key item written to either list shows under Key items.
@@ -28,7 +29,8 @@ std::string key_info(int game, int64_t id) {
     const ffpr::KeyItemType* k = ffpr::find_key_item_type(game, id);
     if (!k) return key_label(game, id) + "\n\nNot a key item of this game (written by a test tool): the app only lists it and can remove it.";
     std::string t = std::string(k->name) + "\nKey item\n";
-    if (k->description[0]) t += "\n" + std::string(k->description) + "\n";
+    const char* desc = ffpr::key_item_description(game, id);
+    if (desc && desc[0]) t += "\n" + std::string(desc) + "\n";
     return t;
 }
 
@@ -95,7 +97,7 @@ class KeyItemsScreen : public Screen {
         std::vector<PickOption> opts;
         for (uint32_t id : ids) {
             const ffpr::KeyItemType* k = ffpr::find_key_item_type(game, id);
-            opts.push_back({k->name, id, k->description});
+            opts.push_back({k->name, id, ffpr::key_item_description(game, id)});
         }
         Ctx ctx = ctx_;
         App* a = &app;

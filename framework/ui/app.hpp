@@ -104,6 +104,16 @@ class App {
     // Set by the Switch front end: blocking swkbd numpad; returns false on cancel.
     std::function<bool(const NumberRequest&, int64_t&)> native_number;
 
+    // ---- text entry (e.g. the optional contact e-mail): Switch = system software keyboard (swkbd), PC = an in-app text dialog ----
+    struct TextRequest {
+        std::string title, hint, initial;
+        int max_len = 60;
+        std::function<void(const std::string&)> done;  // called with the entered text (may be empty = cleared); not called on cancel
+    };
+    void ask_text(TextRequest rq);
+    // Set by the Switch front end: blocking swkbd; returns false on cancel.
+    std::function<bool(const TextRequest&, std::string&)> native_text;
+
     void defer(std::function<void()> fn) { deferred_.push_back(std::move(fn)); }
 
     // ---- input for screens (false while a dialog is open or the sidebar has the cursor) ----
@@ -141,6 +151,10 @@ class App {
         bool number = false;  // PC numpad
         NumberRequest rq;
         std::string digits;
+        bool text_entry = false;  // PC text entry
+        TextRequest trq;
+        std::string entered;
+        bool entered_init = false;
     };
     void feed_imgui(uint32_t allowed_held);
     void draw_chrome(Screen* top, bool root);
